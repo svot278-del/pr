@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ТОВ "Кремо" — Нове Планування</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #010206; font-family: 'Segoe UI', sans-serif; user-select: none; }
+        #canvas-container { width: 100vw; height: 100vh; }
+        
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 6px; height: 6px;
+            border-radius: 50%; background: rgba(255, 255, 255, 0.6);
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 10;
+            transition: all 0.1s ease;
+        }
+        
+        #interaction-prompt {
+            position: absolute; top: 55%; left: 50%; transform: translateX(-50%);
+            color: #38bdf8; font-size: 14px; font-weight: bold; text-shadow: 1px 1px 4px rgba(0,0,0,0.8);
+            pointer-events: none; z-index: 10; display: none; background: rgba(15, 23, 42, 0.85);
+            padding: 6px 14px; border-radius: 4px; border: 1px solid rgba(56, 189, 248, 0.3);
+        }
+
+        #instructions {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #fff; text-align: center; background: rgba(10, 15, 30, 0.95);
+            padding: 35px; border-radius: 10px; border: 1px solid #1e293b;
+            cursor: pointer; z-index: 20; box-shadow: 0 10px 40px rgba(0,0,0,0.8);
+            width: 290px;
+        }
+        #instructions h2 { margin-top: 0; color: #ff453a; font-size: 20px; text-transform: uppercase; }
+
+        #heart-monitor {
+            position: absolute; bottom: 20px; left: 20px;
+            background: rgba(10, 15, 30, 0.85); color: #00ff66;
+            padding: 12px 20px; border-radius: 6px; border: 1px solid #00ff66;
+            font-family: monospace; font-size: 16px; text-shadow: 0 0 5px #00ff66;
+            z-index: 5; pointer-events: none;
+        }
+
+        #status-monitor {
+            position: absolute; bottom: 20px; right: 20px;
+            background: rgba(10, 15, 30, 0.85); color: #ff453a;
+            padding: 12px 20px; border-radius: 6px; border: 1px solid #ff453a;
+            font-family: monospace; font-size: 14px;
+            z-index: 5; pointer-events: none;
+        }
+
+        #news-overlay {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 85%; max-width: 440px; background: #fef08a; color: #1e293b; padding: 25px;
+            border-radius: 4px; border: 2px solid #ca8a04; box-shadow: 0 20px 50px rgba(0,0,0,0.9);
+            display: none; z-index: 30; font-family: 'Courier New', monospace;
+        }
+        #news-overlay h3 { margin-top: 0; border-bottom: 2px dashed #ca8a04; padding-bottom: 10px; color: #854d0e; text-align: center; }
+        #news-overlay p { line-height: 1.5; font-size: 14px; white-space: pre-line; text-align: justify; }
+        #news-overlay .close-tip { margin-top: 20px; font-size: 12px; color: #a16207; text-align: center; font-style: italic; cursor: pointer; }
+
+        .mobile-touch-btn {
+            position: absolute; bottom: 90px; width: 65px; height: 65px;
+            background: rgba(30, 41, 59, 0.6); border: 2px solid #38bdf8;
+            border-radius: 50%; color: #38bdf8; font-size: 24px;
+            display: flex; justify-content: center; align-items: center;
+            z-index: 15; cursor: pointer; display: none;
+        }
+        #touch-left { left: 30px; }
+        #touch-right { right: 30px; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+    <div id="crosshair"></div>
+    <div id="interaction-prompt">[E] Взаємодіяти</div>
+    
+    <div id="heart-monitor">Пульс: <span id="bpm">74</span> BPM</div>
+    <div id="status-monitor">СТАН: Лежите в кутку палати</div>
+
+    <div id="touch-left" class="mobile-touch-btn">◀</div>
+    <div id="touch-right" class="mobile-touch-btn">▶</div>
+    
+    <div id="news-overlay">
+        <h3>📋 МІСЬКИЙ ВІСНИК</h3>
+        <p id="news-text"></p>
+        <div class="close-tip" onclick="closeNewspaper()">[Клікніть, щоб сховати газету]</div>
+    </div>
+
+    <div id="instructions">
+        <h2>ПАЛАТА №7: ПЕРЕПЛАНУВАННЯ</h2>
+        <p>Ваше ліжко перенесено в куток біля вікна. Огляд кімнати тепер повний.</p>
+        <p style="color: #38bdf8; font-weight: bold; margin-top: 15px;">КЛІКНІТЬ ДЛЯ ЗАПУСКУ</p>
+    </div>
+    
+    <div id="canvas-container"></div>
+
+    <script>
+        const container = document.getElementById('canvas-container');
+        const instructions = document.getElementById('instructions');
+        const promptEl = document.getElementById('interaction-prompt');
+        const newsOverlay = document.getElementById('news-overlay');
+        const newsText = document.getElementById('news-text');
+        const bpmEl = document.getElementById('bpm');
+        
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x010206);
+        scene.fog = new THREE.FogExp2(0x010206, 0.05);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 150);
+        
+        // ================= КООРДИНАТИ КАМЕРИ ГРАВЦЯ З КУТКА =================
+        const bedEyePos = new THREE.Vector3(-2.2, 1.25, 3.3); // Точка очей у лівому дальному кутку
+        const windowEyePos = new THREE.Vector3(-2.8, 1.6, 0); // Позиція біля вікна
+        camera.position.copy(bedEyePos);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.PointerLockControls(camera, document.body);
+        
+        const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+        if (isMobile) {
+            document.getElementById('touch-left').style.display = 'flex';
+            document.getElementById('touch-right').style.display = 'flex';
+            instructions.style.display = 'block';
+            instructions.addEventListener('click', () => { instructions.style.display = 'none'; });
+        } else {
+            instructions.addEventListener('click', () => controls.lock());
+            controls.addEventListener('lock', () => { instructions.style.display = 'none'; });
+            controls.addEventListener('unlock', () => { if(newsOverlay.style.display !== 'block') instructions.style.display = 'block'; });
+        }
+
+        let isReading = false;
+        let isLookingAtWindow = false;
+        let touchYaw = 0;
+        const windowWindowsList = []; 
+
+        const interactiveObjects = [];
+        const raycaster = new THREE.Raycaster();
+        const mouseCenter = new THREE.Vector2(0, 0); 
+
+        const hospitalNews = `ГОВНОВОЗ ЗНАЙШОВ ПРОХІД ДО ЗАВОДУ ТОВ "КРЕМO"...
+        
+За цегляною кладкою каналізації виявлено таємні підземні цехи. Головний вихід з палати заблоковано черговим лікарем задля вашої "безпеки".`;
+
+        // МАТЕРІАЛИ
+        const matWall = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 }); 
+        const matFloor = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 }); 
+        const matCeiling = new THREE.MeshStandardMaterial({ color: 0x020617, roughness: 0.9 });
+        const matMetal = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.3 }); 
+        const matWood = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.6 }); 
+        const matDarkDoor = new THREE.MeshStandardMaterial({ color: 0x070a12, metalness: 0.4, roughness: 0.5 }); 
+        const matRoomDoor = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 }); 
+        const matGypsum = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.95 });
+        const matBlanket = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.8 }); 
+        const matEmptyBlanket = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 }); 
+        const matGlass = new THREE.MeshPhysicalMaterial({ color: 0x0284c7, transparent: true, opacity: 0.05, transmission: 0.8, roughness: 0.1 });
+        const matLiquid = new THREE.MeshPhysicalMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.4, roughness: 0.1 }); 
+        const matOutsideHouse = new THREE.MeshBasicMaterial({ color: 0x030508 });
+        const matFactory = new THREE.MeshBasicMaterial({ color: 0x05080c });
+        const matSmoke = new THREE.MeshBasicMaterial({ color: 0x0a0f18, transparent: true, opacity: 0.4 });
+
+        function createBox(w, h, d, x, y, z, material = matWall, parent = scene) {
+            const geo = new THREE.BoxGeometry(w, h, d);
+            const mesh = new THREE.Mesh(geo, material);
+            mesh.position.set(x, y, z);
+            mesh.castShadow = true; mesh.receiveShadow = true;
+            parent.add(mesh);
+            return mesh;
+        }
+
+        // ================= ГЕОМЕТРІЯ ПАЛАТИ (7х4х8 метрів) =================
+        const roomW = 7.0, roomH = 4.0, roomD = 8.0;
+
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(roomW, roomD), matFloor);
+        floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; scene.add(floor);
+
+        const ceil = new THREE.Mesh(new THREE.PlaneGeometry(roomW, roomD), matCeiling);
+        ceil.rotation.x = Math.PI/2; ceil.position.y = roomH; scene.add(ceil);
+
+        // Стіни
+        createBox(roomW, roomH, 0.2, 0, roomH/2, -roomD/2); // Передня
+        
+        // Задня стіна з дверима
+        createBox(4.5, roomH, 0.2, -1.25, roomH/2, roomD/2); 
+        createBox(1.3, roomH, 0.2, 2.85, roomH/2, roomD/2);  
+        createBox(1.2, 1.4, 0.2, 1.6, roomH - 0.7, roomD/2); 
+
+        // Ліва стіна з вікном
+        createBox(0.2, roomH, 2.0, -roomW/2, roomH/2, -3.0);
+        createBox(0.2, roomH, 2.0, -roomW/2, roomH/2, 3.0);
+        createBox(0.2, 0.9, 4.0, -roomW/2, 0.45, 0); 
+        createBox(0.2, 1.1, 4.0, -roomW/2, roomH - 0.55, 0); 
+
+        const windowPane = createBox(0.02, 2.0, 4.0, -roomW/2 + 0.05, 1.9, 0, matGlass);
+        windowPane.userData = { type: 'window' };
+        interactiveObjects.push(windowPane);
+
+        createBox(0.2, roomH, roomD, roomW/2, roomH/2, 0); // Права стіна 
+
+        // Таємні двері в підвал
+        const secretDoor = createBox(0.05, 2.3, 1.2, roomW/2 - 0.04, 1.15, -1.5, matDarkDoor);
+        secretDoor.userData = { type: 'secret_door' };
+        interactiveObjects.push(secretDoor);
+
+        // Головні двері палати
+        const roomDoor = createBox(1.16, 2.5, 0.1, 1.6, 1.25, roomD/2 - 0.02, matRoomDoor);
+        roomDoor.userData = { type: 'room_door' };
+        interactiveObjects.push(roomDoor);
+        createBox(0.15, 0.04, 0.04, 2.05, 1.2, roomD/2 + 0.04, matMetal);
+        createBox(0.3, 0.4, 0.12, 1.6, 1.8, roomD/2 - 0.02, matGlass);
+
+        // ================= ЛІЖКО ГРАВЦЯ (ПЕРЕНЕСЕНО В КУТОК) =================
+        const mainBed = new THREE.Group();
+        mainBed.position.set(-2.2, 0, 2.5); // Чітко в кутку кімнати
+        createBox(1.4, 0.1, 2.4, 0, 0.6, 0, matMetal, mainBed); 
+        createBox(1.36, 0.2, 2.36, 0, 0.75, 0, matBlanket, mainBed); 
+        createBox(1.4, 0.7, 0.05, 0, 1.0, 1.2, matMetal, mainBed); // Узголів'я біля задньої стіни
+        scene.add(mainBed);
+
+        // Ноги та живіт у гіпсі (змістилися разом з ліжком)
+        const characterBodyGroup = new THREE.Group();
+        characterBodyGroup.position.set(-2.2, 0.85, 3.0);
+        const belly = createBox(0.45, 0.25, 0.5, 0, 0.08, 0.1, matBlanket, characterBodyGroup); belly.rotation.x = 0.1;
+        const leftLeg = createBox(0.18, 0.18, 0.9, -0.22, 0.03, -0.5, matGypsum, characterBodyGroup); leftLeg.userData = { type: 'legs' }; 
+        const rightLeg = createBox(0.18, 0.18, 0.9, 0.22, 0.03, -0.5, matGypsum, characterBodyGroup); rightLeg.userData = { type: 'legs' }; 
+        characterBodyGroup.add(leftLeg, rightLeg);
+        scene.add(characterBodyGroup);
+        interactiveObjects.push(leftLeg, rightLeg);
+
+        // Тумбочка з газетою біля ліжка в кутку
+        createBox(0.5, 0.85, 0.5, -3.1, 0.425, 2.0, matMetal); 
+        const newspaper = createBox(0.35, 0.02, 0.25, -3.1, 0.86, 2.0, matWood); 
+        newspaper.rotation.y = 0.4; newspaper.userData = { type: 'newspaper' }; interactiveObjects.push(newspaper);
+
+        // ================= КАПЕЛЬНИЦЯ (БІЛЯ КУТОВОГО ЛІЖКА) =================
+        const dropper = new THREE.Group();
+        dropper.position.set(-1.2, 0, 2.3); // Справа від ліжка гравця, жодних текстурних застрягань
+        createBox(0.04, 2.4, 0.04, 0, 1.2, 0, matMetal, dropper); 
+        createBox(0.4, 0.02, 0.04, 0, 2.35, 0, matMetal, dropper); 
+        createBox(0.12, 0.3, 0.12, -0.1, 2.1, 0, matLiquid, dropper); 
+        createBox(0.1, 0.25, 0.1, 0.1, 2.12, 0, matLiquid, dropper); 
+        scene.add(dropper);
+
+        // ================= ДРУГЕ ПУСТЕ ЛІЖКО (В ІНШОМУ КУТКУ) =================
+        const emptyBed = new THREE.Group();
+        emptyBed.position.set(2.2, 0, -2.0); // Завжди на виду, коли гравець дивиться вперед
+        createBox(1.4, 0.1, 2.4, 0, 0.6, 0, matMetal, emptyBed); 
+        createBox(1.36, 0.18, 2.36, 0, 0.74, 0, matEmptyBlanket, emptyBed); 
+        createBox(1.4, 0.7, 0.05, 0, 1.0, -1.2, matMetal, emptyBed); 
+        scene.add(emptyBed);
+
+        // ================= ЗОВНІШНІЙ СВІТ ЗА ВІКНОМ =================
+        const outsideWorld = new THREE.Group();
+        outsideWorld.position.set(-25, 0, 0);
+
+        for (let b = 0; b < 5; b++) {
+            let zOffset = -12 + (b * 6.5);
+            let bH = 8 + Math.random() * 8;
+            let bW = 4 + Math.random() * 2;
+            let house = new THREE.Mesh(new THREE.BoxGeometry(bW, bH, 5), matOutsideHouse);
+            house.position.set(0, bH/2, zOffset);
+            outsideWorld.add(house);
+
+            for (let fl = 1; fl < bH; fl += 1.8) {
+                if (Math.random() < 0.4) {
+                    const wLight = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.3), new THREE.MeshBasicMaterial({color: 0xd97706}));
+                    wLight.position.set(bW/2 + 0.02, fl, zOffset + (Math.random() * 2 - 1));
+                    wLight.rotation.y = Math.PI / 2;
+                    outsideWorld.add(wLight);
+                    windowWindowsList.push(wLight);
+                }
+            }
+        }
+
+        const stalkerWindow = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.6), new THREE.MeshBasicMaterial({color: 0x7f1d1d}));
+        stalkerWindow.position.set(2.03, 2.2, 0); stalkerWindow.rotation.y = Math.PI/2;
+        outsideWorld.add(stalkerWindow);
+        const stalkerShadow = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.4, 0.15), new THREE.MeshBasicMaterial({color: 0x000000}));
+        stalkerShadow.position.set(2.05, 2.2, 0); outsideWorld.add(stalkerShadow);
+
+        const factoryMain = new THREE.Mesh(new THREE.BoxGeometry(8, 6, 15), matFactory); factoryMain.position.set(-15, 3, -10); outsideWorld.add(factoryMain);
+        const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 14, 8), matFactory); chimney.position.set(-15, 7, -5); outsideWorld.add(chimney);
+
+        const smokeClouds = [];
+        for(let s=0; s<4; s++) {
+            const smoke = new THREE.Mesh(new THREE.SphereGeometry(0.8 + s*0.3, 6, 6), matSmoke);
+            smoke.position.set(-15, 14 + (s*1.5), -5); outsideWorld.add(smoke); smokeClouds.push(smoke);
+        }
+        scene.add(outsideWorld);
+
+        // Освітлення
+        scene.add(new THREE.AmbientLight(0xffffff, 0.02)); 
+        const pLight = new THREE.PointLight(0xffefd5, 0.75, 15); pLight.position.set(0, roomH - 0.2, 0); pLight.castShadow = true; scene.add(pLight);
+        const moonLight = new THREE.DirectionalLight(0x0369a1, 0.3); moonLight.position.set(-20, 10, 5); scene.add(moonLight);
+
+        // ================= МЕХАНІКА ВЗАЄМОДІЇ =================
+        document.addEventListener('keydown', (e) => { if (e.code === 'KeyE') executeInteraction(); });
+        document.addEventListener('mousedown', () => { if (controls.isLocked || isMobile) executeInteraction(); });
+
+        function executeInteraction() {
+            if (isReading) { closeNewspaper(); return; }
+
+            raycaster.setFromCamera(mouseCenter, camera);
+            const intersects = raycaster.intersectObjects(interactiveObjects);
+
+            if (intersects.length > 0 && intersects[0].distance < 6.0) { // Трохи збільшено дистанцію променю для кутка
+                const hitObj = intersects[0].object;
+
+                if (hitObj.userData.type === 'window') {
+                    isLookingAtWindow = !isLookingAtWindow;
+                    if (isLookingAtWindow) {
+                        document.getElementById('status-monitor').innerText = "СТАН: Дивитесь на ТОВ Кремо";
+                        characterBodyGroup.visible = false; 
+                        if(!isMobile) camera.rotation.set(0, Math.PI/2, 0); 
+                        bpmEl.innerText = "115"; 
+                    } else {
+                        document.getElementById('status-monitor').innerText = "СТАН: Лежите в кутку палати";
+                        characterBodyGroup.visible = true; 
+                    }
+                } 
+                else if (!isLookingAtWindow && hitObj.userData.type === 'newspaper') {
+                    isReading = true; newsText.innerText = hospitalNews; newsOverlay.style.display = 'block';
+                    if (!isMobile) controls.unlock(); bpmEl.innerText = "102";
+                } 
+                else if (!isLookingAtWindow && hitObj.userData.type === 'room_door') {
+                    document.getElementById('status-monitor').innerText = "СТАН: Замкнено зовні ключем!";
+                    bpmEl.innerText = "108";
+                    setTimeout(() => { document.getElementById('status-monitor').innerText = "СТАН: Лежите в кутку палати"; }, 1500);
+                }
+                else if (!isLookingAtWindow && hitObj.userData.type === 'secret_door') {
+                    document.getElementById('status-monitor').innerText = "СТАН: Хтось тримає ручку зсередини!";
+                    bpmEl.innerText = "125";
+                    setTimeout(() => { document.getElementById('status-monitor').innerText = "СТАН: Лежите в кутку палати"; }, 1500);
+                }
+                else if (!isLookingAtWindow && hitObj.userData.type === 'legs') {
+                    document.getElementById('status-monitor').innerText = "СТАН: Біль у зламаних ногах";
+                    bpmEl.innerText = "94";
+                    setTimeout(() => { document.getElementById('status-monitor').innerText = "СТАН: Лежите в кутку палати"; }, 1500);
+                }
+            }
+        }
+
+        function closeNewspaper() { newsOverlay.style.display = 'none'; isReading = false; if (!isMobile) controls.lock(); }
+
+        let touchLeftActive = false, touchRightActive = false;
+        document.getElementById('touch-left').addEventListener('touchstart', () => touchLeftActive = true);
+        document.getElementById('touch-left').addEventListener('touchend', () => touchLeftActive = false);
+        document.getElementById('touch-right').addEventListener('touchstart', () => touchRightActive = true);
+        document.getElementById('touch-right').addEventListener('touchend', () => touchRightActive = false);
+
+        // ================= АНІМАЦІЙНИЙ ЦИКЛ =================
+        let prevTime = performance.now();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = performance.now();
+            const delta = (time - prevTime) / 1000;
+
+            const targetPos = isLookingAtWindow ? windowEyePos : bedEyePos;
+            camera.position.lerp(targetPos, 0.08);
+
+            if(Math.random() < 0.01) pLight.intensity = 0.4 + Math.random() * 0.5;
+
+            smokeClouds.forEach((cloud, idx) => {
+                cloud.position.z += Math.sin(time * 0.002 + idx) * 0.01;
+                cloud.position.y += delta * 0.5;
+                if (cloud.position.y > 22) cloud.position.y = 14;
+            });
+
+            if (Math.random() < 0.03 && windowWindowsList.length > 0) {
+                const randWin = windowWindowsList[Math.floor(Math.random() * windowWindowsList.length)];
+                randWin.visible = !randWin.visible;
+            }
+
+            if(Math.random() < 0.04) {
+                let currBpm = parseInt(bpmEl.innerText);
+                let target = isReading ? 102 : (isLookingAtWindow ? 115 : 74);
+                if(currBpm > target) currBpm--; if(currBpm < target) currBpm++;
+                bpmEl.innerText = currBpm + (Math.floor(Math.random() * 3) - 1);
+            }
+
+            if (isMobile && !isReading) {
+                if (touchLeftActive) touchYaw += 1.6 * delta;
+                if (touchRightActive) touchYaw -= 1.6 * delta;
+                camera.rotation.set(0, touchYaw, 0, 'YXZ');
+            }
+
+            if ((controls.isLocked || isMobile) && !isReading) {
+                raycaster.setFromCamera(mouseCenter, camera);
+                const intersects = raycaster.intersectObjects(interactiveObjects);
+
+                if (intersects.length > 0 && intersects[0].distance < 6.0) {
+                    const type = intersects[0].object.userData.type;
+                    document.getElementById('crosshair').style.transform = 'translate(-50%, -50%) scale(2)';
+                    
+                    if (type === 'window') {
+                        promptEl.innerText = isLookingAtWindow ? "[Клік] Лягти назад" : "[Клік] Глянути на завод"; promptEl.style.display = 'block';
+                    } else if (!isLookingAtWindow && type === 'newspaper') {
+                        promptEl.innerText = "[E] Читати газету"; promptEl.style.display = 'block';
+                    } else if (!isLookingAtWindow && type === 'room_door') {
+                        promptEl.innerText = "[E] Вихід з палати"; promptEl.style.display = 'block';
+                    } else if (!isLookingAtWindow && type === 'secret_door') {
+                        promptEl.innerText = "[E] Двері в морг"; promptEl.style.display = 'block';
+                    } else if (!isLookingAtWindow && type === 'legs') {
+                        promptEl.innerText = "[E] Порухати ногами"; promptEl.style.display = 'block';
+                    } else { promptEl.style.display = 'none'; }
+                } else {
+                    promptEl.style.display = 'none';
+                    document.getElementById('crosshair').style.transform = 'translate(-50%, -50%) scale(1)';
+                }
+            } else { promptEl.style.display = 'none'; }
+
+            prevTime = time;
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
